@@ -19,7 +19,8 @@ TextSniper. Press **Command + Shift + 2** (the same default as TextSniper), drag
 paste it wherever you need it. Escape or right-click cancels.
 
 Built with Swift, AppKit, ScreenCaptureKit, and Apple Vision. MIT licensed.
-No third-party packages, accounts, network requests, analytics, or saved captures.
+Recognition works offline. LassoText uses the network when you choose to send an
+issue report. It requires no accounts, saves no captures, and collects no analytics.
 This is an independent project, unaffiliated with TextSniper.
 
 ## Build and run
@@ -37,7 +38,7 @@ Privacy & Security → Screen & System Audio Recording. Reopen the app if macOS
 requests it. Accessibility and Input Monitoring permissions are not required.
 
 The menu bar uses a monochrome lasso mark that follows the system appearance.
-Click it to toggle a nonmodal panel with **Capture Text**, **Settings**, and
+Click it to toggle a nonmodal panel with **Capture Text**, **Settings**, **Report Issue…**, and
 **Quit**. Click again, click outside, or press Escape to dismiss it. Opening the
 panel does not capture or freeze your screen. Settings
 include recognition language, line breaks, copy sound, and opt-in start at login.
@@ -77,6 +78,19 @@ accuracy. Vision's reading order is preserved. Line breaks can be flattened.
   plays a sound.
 - Protected video or other content macOS refuses to capture cannot be recognized.
 
+## Report an issue
+
+Choose **Report Issue…** from the menu bar panel or Settings. Enter a description
+and optionally add a summary or reply email. **Include diagnostic logs** starts
+off. Turn it on to preview the exact app and macOS versions, architecture,
+permission and shortcut status, and recent LassoText event categories that
+would be sent. Screen captures, clipboard contents, and OCR results stay on your Mac.
+
+If sending fails, **Copy Report** copies your summary, description, and report
+metadata. You can copy reviewed diagnostics separately and use **Open GitHub
+Issues** to post manually. Review the copied text for private information before
+posting it in [GitHub Issues](https://github.com/oana-ffg/lassotext/issues).
+
 ## Development
 
 ```sh
@@ -89,13 +103,14 @@ swift test
 capture and selection windows. The app target owns the global hotkey,
 preferences, and clipboard.
 `LassoMenuBar` owns the nonmodal status panel and native template icon.
+`LassoIssueReporting` owns report validation, diagnostics, and the intake protocol.
 Tests exercise real Vision recognition of rendered English, Romanian, and Danish
 text on light and dark backgrounds, line breaks, blank input, unsupported
 languages, Retina scaling, clipping, and reverse drags. Selection tests also
 bound the area invalidated during a synthetic 4K drag and compare partial
 repaints with full in-memory renders at 1× and 2× scale. The primary-language test
 requires an OS whose Vision engine supports those languages. CI compiles all
-tests and runs the deterministic geometry and selection suites. Run the complete
+tests and runs the deterministic geometry, selection, and issue reporting suites. Run the complete
 `swift test` suite locally to verify OCR accuracy: the initial hosted macOS runner exceeded
 its 15-minute timeout running Vision recognition. The local AppKit panel tests
 exercise a real popover in a window host, including repeat clicks, outside event

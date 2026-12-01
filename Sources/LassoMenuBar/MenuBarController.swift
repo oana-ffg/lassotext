@@ -18,7 +18,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     public var isShown: Bool { opening || popover.isShown }
 
     public init(shortcut: String, capture: @escaping (NSRunningApplication?) -> Void,
-                settings: @escaping () -> Void, quit: @escaping () -> Void,
+                settings: @escaping () -> Void, reportIssue: @escaping () -> Void, quit: @escaping () -> Void,
                 reportError: @escaping (Error) -> Void) {
         self.reportError = reportError
         super.init()
@@ -29,6 +29,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             state: state, shortcut: shortcut,
             capture: { [weak self] in capture(self?.close()) },
             settings: { [weak self] in self?.close(); settings() },
+            reportIssue: { [weak self] in self?.close(); reportIssue() },
             quit: { [weak self] in self?.close(); quit() }
         ))
         if let button = item.button {
@@ -167,6 +168,7 @@ private struct MenuBarView: View {
     let shortcut: String
     let capture: () -> Void
     let settings: () -> Void
+    let reportIssue: () -> Void
     let quit: () -> Void
 
     var body: some View {
@@ -184,6 +186,7 @@ private struct MenuBarView: View {
             PanelButton(title: "Capture Text", symbol: "text.viewfinder", shortcut: shortcut, action: capture)
             PanelButton(title: "Settings…", symbol: "gearshape", shortcut: "⌘ ,", action: settings)
                 .keyboardShortcut(",", modifiers: .command)
+            PanelButton(title: "Report Issue…", symbol: "exclamationmark.bubble", action: reportIssue)
             Divider()
             PanelButton(title: "Quit LassoText", symbol: "power", shortcut: "⌘ Q", action: quit)
                 .keyboardShortcut("q", modifiers: .command)
@@ -195,7 +198,7 @@ private struct MenuBarView: View {
 private struct PanelButton: View {
     let title: String
     let symbol: String
-    let shortcut: String
+    var shortcut: String? = nil
     let action: () -> Void
     @State private var hovering = false
 
@@ -205,7 +208,9 @@ private struct PanelButton: View {
                 Image(systemName: symbol).frame(width: 18)
                 Text(title)
                 Spacer()
-                Text(shortcut).font(.system(size: 11)).foregroundStyle(.secondary)
+                if let shortcut {
+                    Text(shortcut).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
             }
             .font(.system(size: 13)).padding(.horizontal, 9).frame(height: 32)
             .contentShape(Rectangle())

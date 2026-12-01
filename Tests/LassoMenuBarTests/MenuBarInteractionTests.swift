@@ -22,7 +22,8 @@ struct MenuBarInteractionTests {
         var errors: [String] = []
         var actionCount = 0
         let menu = MenuBarController(shortcut: "⌘ ⇧ 2", capture: { _ in actionCount += 1 },
-                                     settings: { actionCount += 1 }, quit: { actionCount += 1 },
+                                     settings: { actionCount += 1 }, reportIssue: { actionCount += 1 },
+                                     quit: { actionCount += 1 },
                                      reportError: { errors.append($0.localizedDescription) })
         defer { menu.stop() }
 
@@ -100,7 +101,7 @@ struct MenuBarInteractionTests {
         try #require(menu.panelWindow?.isVisible == true, "The real popover must be visible")
         let window = try #require(menu.panelWindow)
         #expect(window.frame.width >= 260)
-        #expect(window.frame.height >= 180, "All three action rows must fit in the panel")
+        #expect(window.frame.height >= 210, "All four action rows must fit in the panel")
     }
 
     @Test func iconUsesTheSystemTemplateColor() {

@@ -1,6 +1,9 @@
 import AppKit
+import ApplicationServices
+import CoreGraphics
 import LassoCore
 import LassoCapture
+import LassoIssueReporting
 import LassoMenuBar
 import ScreenCaptureKit
 import OSLog
@@ -15,6 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController!
     private let logger = Logger(subsystem: "io.github.oana-ffg.LassoText", category: "Workflow")
     private var settingsWindow: NSWindow?
+    private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private let osVersion = ProcessInfo.processInfo.operatingSystemVersion
+    private var diagnosticHistory = IssueDiagnosticHistory()
+    private lazy var reportWindow = ReportIssueWindow(appVersion: appVersion, os: IssueDiagnostics.osName(osVersion))
     private var busy = false
     private var languages: [String] = []
     private var screenObserver: NSObjectProtocol?
@@ -28,10 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 (Locale.current.localizedString(forIdentifier: $0) ?? $0)
                     .localizedStandardCompare(Locale.current.localizedString(forIdentifier: $1) ?? $1) == .orderedAscending
             }
-        } catch { showError(error) }
+        } catch {
+            diagnosticHistory.record(.recognitionLanguagesUnavailable)
+            showError(error)
+        }
         do {
             shortcut = try GlobalShortcut { [weak self] in self?.beginCapture() }
-        } catch { showError(error) }
+        } catch {
+            diagnosticHistory.record(.shortcutRegistrationFailed)
+            showError(error)
+        }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.overlay.cancel() } }
@@ -58,8 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shortcut: CaptureShortcut.symbols,
             capture: { [weak self] previous in self?.beginCapture(returningTo: previous) },
             settings: { [weak self] in self?.showSettings() },
+            reportIssue: { [weak self] in self?.showReportIssue() },
             quit: { NSApp.terminate(nil) },
-            reportError: { [weak self] error in self?.showError(error) }
+            reportError: { [weak self] error in
+                self?.diagnosticHistory.record(.menuPanelUnavailable)
+                self?.showError(error)
+            }
         )
     }
 
@@ -68,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let view = SettingsView(preferences: preferences, languages: languages) { [weak self] in
                 self?.settingsWindow?.orderOut(nil)
                 self?.beginCapture()
+            } reportIssue: { [weak self] in
+                self?.showReportIssue()
             }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = "LassoText"
@@ -78,6 +97,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func showReportIssue() {
+        reportWindow.show { [weak self] in
+            guard let self else { return nil }
+            return IssueDiagnostics(appVersion: appVersion, os: osVersion,
+                                    screenRecording: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted(),
+                                    shortcutRegistered: shortcut != nil, history: diagnosticHistory)
+        }
     }
 
     private func beginCapture(returningTo application: NSRunningApplication? = nil) {
@@ -99,8 +127,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let captureError = error as NSError
                 if captureError.domain == SCStreamError.errorDomain,
                    captureError.code == SCStreamError.Code.userDeclined.rawValue {
+                    diagnosticHistory.record(.screenRecordingDenied)
                     showScreenPermissionHelp()
                 } else {
+                    diagnosticHistory.record(.screenCaptureFailed)
                     showError(error)
                 }
             }
@@ -113,10 +143,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previousApp = nil
         switch result {
         case .failure(let error):
+            diagnosticHistory.record(.selectionFailed)
             busy = false
             setStatus("Capture failed")
             showError(error)
         case .success(nil):
+            diagnosticHistory.record(.selectionCancelled)
             busy = false
             setStatus(CaptureShortcut.label)
         case .success(let image?):
@@ -134,10 +166,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard item.setString(text, forType: .string) else { throw ClipboardError.writeFailed }
                     NSPasteboard.general.clearContents()
                     guard NSPasteboard.general.writeObjects([item]) else { throw ClipboardError.writeFailed }
+                    diagnosticHistory.record(.captureCompleted)
                     logger.notice("Copied \(text.count) characters")
                     setStatus("Copied \(text.count) characters")
                     if preferences.playSound { NSSound(named: "Pop")?.play() }
                 } catch {
+                    diagnosticHistory.record(error is ClipboardError ? .clipboardWriteFailed : .recognitionFailed)
                     setStatus("Recognition failed")
                     showError(error)
                 }

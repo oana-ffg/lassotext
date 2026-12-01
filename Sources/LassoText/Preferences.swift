@@ -20,6 +20,7 @@ struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     let languages: [String]
     let capture: () -> Void
+    let reportIssue: () -> Void
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
@@ -69,6 +70,7 @@ struct SettingsView: View {
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Screen Recording Settings…") { openScreenRecordingSettings() }
+                Button("Report Issue…", action: reportIssue)
                 Spacer()
                 Button("Capture Text", action: capture).buttonStyle(.borderedProminent).tint(.teal)
             }
