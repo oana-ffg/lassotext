@@ -81,15 +81,17 @@ accuracy. Vision's reading order is preserved. Line breaks can be flattened.
 ## Report an issue
 
 Choose **Report Issue…** from the menu bar panel or Settings. Enter a description
-and optionally add a summary or reply email. **Include diagnostic logs** starts
-off. Turn it on to preview the exact app and macOS versions, architecture,
-permission and shortcut status, and recent LassoText event categories that
-would be sent. Screen captures, clipboard contents, and OCR results stay on your Mac.
+and optionally add a summary or reply email. Every in-app report goes to FireFun
+Games and includes your LassoText and macOS versions. **Include diagnostic logs**
+starts off. Turn it on to preview the exact app and macOS versions, architecture,
+Screen Recording permission, shortcut status, and recent LassoText event
+categories that would be sent. Screen captures, clipboard contents, and OCR
+results stay on your Mac.
 
 If sending fails, **Copy Report** copies your summary, description, and report
-metadata. You can copy reviewed diagnostics separately and use **Open GitHub
-Issues** to post manually. Review the copied text for private information before
-posting it in [GitHub Issues](https://github.com/oana-ffg/lassotext/issues).
+metadata. You can copy reviewed diagnostics separately and use **Open Public
+GitHub Issues** to post manually. Review the copied text for private information
+before posting it in [GitHub Issues](https://github.com/oana-ffg/lassotext/issues).
 
 ## Development
 

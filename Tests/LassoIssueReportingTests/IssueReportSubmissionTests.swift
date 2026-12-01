@@ -1,5 +1,6 @@
 import Foundation
 @testable import LassoIssueReporting
+import Synchronization
 import Testing
 
 struct IssueReportSubmissionTests {
@@ -39,11 +40,57 @@ struct IssueReportSubmissionTests {
     }
 
     @Test func expiresBeforePOSTAndUsesFreshChallenge() async throws {
-        let server = IntakeScript([.challenge("stale", expiry: .distantPast), .challenge("fresh"), .receipt(201)])
+        let server = IntakeScript([
+            .challenge("stale", expiry: .distantPast, dateHeader: "Tue, 14 Nov 2023 22:13:20 GMT"),
+            .challenge("fresh"), .receipt(201),
+        ])
         try await server.client().submit(details, reportID: id, retryDeadline: .distantFuture)
         let requests = await server.requests
         #expect(requests.map(\.httpMethod) == ["GET", "GET", "POST"])
         #expect(try requestJSON(requests[2])["challengeToken"] as? String == "fresh")
+    }
+
+    @Test(arguments: [-3_600, 3_600], [nil, "Tue, 14 Nov 2023 22:13:20 GMT"] as [String?])
+    func skewedMacClockDoesNotExpireFreshServerChallenge(offset: Int, dateHeader: String?) async throws {
+        let serverDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let localNow = serverDate.addingTimeInterval(Double(offset))
+        let server = IntakeScript([
+            .challenge("token", expiry: serverDate.addingTimeInterval(300), difficulty: 4,
+                       dateHeader: dateHeader),
+            .receipt(201),
+        ])
+        try await server.client(now: localNow).submit(details, reportID: id, retryDeadline: localNow.addingTimeInterval(900))
+        #expect(await server.requests.map(\.httpMethod) == ["GET", "POST"])
+    }
+
+    @Test(arguments: [
+        ("Tue, 14 Nov 2023 22:13:20 GMT", 299.0, false),
+        ("Tue, 14 Nov 2023 22:13:20 GMT", 300.0, true),
+        (nil, 269.0, false),
+        (nil, 270.0, true),
+    ] as [(String?, TimeInterval, Bool)])
+    func challengeDeadlineUsesCappedServerTTLOrFallback(dateHeader: String?, elapsed: TimeInterval,
+                                                        shouldRefresh: Bool) async throws {
+        let serverDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let receivedAt = serverDate.addingTimeInterval(3_600)
+        let clockReads = Mutex(0)
+        let challenge = IntakeScript.Step.challenge("initial", expiry: serverDate.addingTimeInterval(600),
+                                                    dateHeader: dateHeader)
+        let server = IntakeScript(shouldRefresh
+            ? [challenge, .challenge("replacement"), .receipt(201)]
+            : [challenge, .receipt(201)])
+        let client = server.client {
+            clockReads.withLock { reads in
+                reads += 1
+                // Advance the clock after the retry check and challenge receipt.
+                return reads <= 2 ? receivedAt : receivedAt.addingTimeInterval(elapsed)
+            }
+        }
+        try await client.submit(details, reportID: id, retryDeadline: receivedAt.addingTimeInterval(900))
+        let requests = await server.requests
+        #expect(requests.map(\.httpMethod) == (shouldRefresh ? ["GET", "GET", "POST"] : ["GET", "POST"]))
+        let post = try #require(requests.last)
+        #expect(try requestJSON(post)["challengeToken"] as? String == (shouldRefresh ? "replacement" : "initial"))
     }
 
     @Test func rejectsInvalidChallengeResponseWithoutPosting() async {
@@ -67,12 +114,15 @@ struct IssueReportSubmissionTests {
         let cases: [(Int, String, String?, Int?, IssueReportError.Reason, Int?)] = [
             (400, "invalid_report", nil, nil, .rejectedReport, nil),
             (400, "invalid_json", nil, nil, .rejectedReport, nil),
+            (400, "other", nil, nil, .unexpectedResponse, nil),
             (409, "report_pending", "7", 7, .pending, 7),
             (409, "report_id_conflict", nil, nil, .conflict, nil),
+            (409, "other", nil, nil, .unexpectedResponse, nil),
             (413, "body_too_large", nil, nil, .bodyTooLarge, nil),
-            (415, "unsupported_media_type", nil, nil, .unexpectedResponse, nil),
+            (415, "unsupported_media_type", nil, nil, .rejectedReport, nil),
             (429, "rate_limited", "60", 60, .rateLimited, 60),
             (429, "duplicate_report", nil, 840, .duplicateReport, 840),
+            (429, "other", nil, nil, .unexpectedResponse, nil),
             (502, "delivery_failed", nil, nil, .deliveryFailed, 30),
             (503, "service_unavailable", nil, nil, .unavailable, nil),
         ]
@@ -109,6 +159,39 @@ struct IssueReportSubmissionTests {
         }
     }
 
+    @Test(arguments: [nil, false] as [Bool?])
+    func rejects200WithoutDuplicateReceipt(duplicate: Bool?) async {
+        let server = IntakeScript([.challenge("token"), .receipt(200, duplicate: duplicate)])
+        await #expect(throws: IssueReportError.unexpectedResponse) {
+            try await server.client().submit(details, reportID: id, retryDeadline: .distantFuture)
+        }
+        #expect(await server.requests.count == 2)
+    }
+
+    @Test func declinesHTTPRedirectAndRejectsItsResponse() async throws {
+        let server = IntakeScript([.challenge("token"), .redirect])
+        await #expect(throws: IssueReportError.unexpectedResponse) {
+            try await server.client().submit(details, reportID: id, retryDeadline: .distantFuture)
+        }
+        let requests = await server.requests
+        try #require(requests.count == 2)
+        let post = requests[1]
+        let originalURL = try #require(post.url)
+        let redirectURL = try #require(URL(string: "https://redirect.example.invalid/v1/reports"))
+        let response = try #require(HTTPURLResponse(url: originalURL, statusCode: 307, httpVersion: nil,
+                                                    headerFields: ["Location": redirectURL.absoluteString]))
+        var redirected = post
+        redirected.url = redirectURL
+        let session = URLSession.shared
+        let task = session.dataTask(with: post)
+        defer { task.cancel() }
+        let followed: URLRequest? = await withCheckedContinuation { continuation in
+            DeclineRedirects().urlSession(session, task: task, willPerformHTTPRedirection: response,
+                                          newRequest: redirected) { continuation.resume(returning: $0) }
+        }
+        #expect(followed == nil)
+    }
+
     @MainActor
     @Test func formPreservesDraftAndWaitsForManualRetryWithSameID() async throws {
         let now = Date.now
@@ -126,10 +209,9 @@ struct IssueReportSubmissionTests {
         #expect(form.draft.message == "My report")
         #expect(form.draft.replyTo == "contact@example.com")
         #expect(form.copyText() == initialCopy)
-        #expect(form.failureMessage(at: now) == IssueReportError(.pending).message)
+        #expect(form.currentFailure(at: now)?.reason == .pending)
         #expect(form.waitUntil(at: now) == now.addingTimeInterval(7))
         #expect(!form.canSubmit(at: now.addingTimeInterval(23 * 60 * 60)))
-        #expect(form.failureMessage(at: now.addingTimeInterval(23 * 60 * 60)) == IssueReportError(.retryExpired).message)
         await form.submit(now: now.addingTimeInterval(6))
         #expect(await server.requests.count == 2)
 
@@ -155,7 +237,10 @@ struct IssueReportSubmissionTests {
         form.draft.replyTo = "invalid"
         await form.submit()
         #expect(await server.requests.isEmpty)
-        #expect(form.failureMessage(at: .now)?.contains("email address") == true)
+        guard case .invalidForm = form.currentFailure(at: .now)?.reason else {
+            Issue.record("Expected a form validation error")
+            return
+        }
 
         form.draft.replyTo = ""
         let originalCopy = form.copyText()
@@ -181,7 +266,7 @@ struct IssueReportSubmissionTests {
         let form = IssueReportForm(appVersion: "1", os: "", client: server.client())
         form.draft.message = "My report"
         await form.submit()
-        #expect(form.canStartSeparateReport)
+        #expect(form.canStartSeparateReport(at: .now))
         await form.submit()
         #expect(await server.requests.count == 2)
         form.startSeparateReport()
@@ -189,6 +274,152 @@ struct IssueReportSubmissionTests {
         let requests = await server.requests
         try #require(requests.count == 4)
         #expect(try requestJSON(requests[1])["reportId"] as? String != requestJSON(requests[3])["reportId"] as? String)
+    }
+
+    @MainActor
+    @Test func retryExpiryAllowsSeparatingAnUneditedDraft() async throws {
+        let now = Date.now
+        let expiresAt = now.addingTimeInterval(23 * 60 * 60)
+        let server = IntakeScript([
+            .challenge("first"), .network(.networkConnectionLost),
+            .challenge("second"), .receipt(201),
+        ])
+        let form = IssueReportForm(appVersion: "1", os: "", client: server.client(now: now))
+        form.draft.message = "My report"
+        let draft = form.draft
+        await form.submit(now: now)
+        #expect(!form.canStartSeparateReport(at: expiresAt.addingTimeInterval(-1)))
+        #expect(form.currentFailure(at: expiresAt)?.reason == .retryExpired)
+        #expect(form.canStartSeparateReport(at: expiresAt))
+        await form.submit(now: expiresAt)
+        #expect(await server.requests.count == 2)
+
+        form.startSeparateReport(at: expiresAt)
+        #expect(form.draft == draft)
+        #expect(form.canSubmit(at: expiresAt))
+        await form.submit(now: expiresAt)
+        let requests = await server.requests
+        try #require(requests.count == 4)
+        #expect(try requestJSON(requests[1])["reportId"] as? String != requestJSON(requests[3])["reportId"] as? String)
+        #expect(form.submitted)
+    }
+
+    @MainActor
+    @Test func definiteRejectionsClearTheAttemptAndKeepTheDraft() async throws {
+        let now = Date.now
+        let rejections: [(Int, String, IssueReportError.Reason)] = [
+            (400, "invalid_report", .rejectedReport),
+            (400, "invalid_json", .rejectedReport),
+            (413, "body_too_large", .bodyTooLarge),
+            (415, "unsupported_media_type", .rejectedReport),
+            (429, "rate_limited", .rateLimited),
+            (429, "duplicate_report", .duplicateReport),
+        ]
+        for (status, code, reason) in rejections {
+            let server = IntakeScript([
+                .challenge("first"), .failure(status, code, delay: status == 429 ? 60 : nil),
+                .challenge("second"), .receipt(201),
+            ])
+            let form = IssueReportForm(appVersion: "1", os: "", client: server.client(now: now))
+            form.draft.message = "My report"
+            let draft = form.draft
+            let initialCopy = form.copyText()
+            await form.submit(now: now)
+            #expect(form.currentFailure(at: now)?.reason == reason)
+            #expect(form.draft == draft)
+            #expect(form.submitLabel == "Send Report")
+            #expect(form.copyText() != initialCopy)
+            if status == 429 {
+                #expect(!form.canSubmit(at: now))
+                #expect(form.waitUntil(at: now) == now.addingTimeInterval(60))
+            }
+            await form.submit(now: now.addingTimeInterval(60))
+            let requests = await server.requests
+            try #require(requests.count == 4)
+            #expect(try requestJSON(requests[1])["reportId"] as? String != requestJSON(requests[3])["reportId"] as? String)
+            #expect(form.submitted)
+        }
+    }
+
+    @MainActor
+    @Test func prePOSTValidationClearsTheAttempt() async {
+        let now = Date.now
+        let server = IntakeScript([.challenge("first"), .network(.networkConnectionLost)])
+        let form = IssueReportForm(appVersion: "1", os: "", client: server.client(now: now))
+        form.draft.message = "My report"
+        await form.submit(now: now)
+        #expect(form.submitLabel == "Retry Report")
+        form.draft.replyTo = "invalid"
+        await form.submit(now: now)
+        #expect(await server.requests.count == 2)
+        form.draft.replyTo = ""
+        #expect(form.submitLabel == "Send Report")
+    }
+
+    @MainActor
+    @Test func rejectedChallengesKeepAnEarlierUnresolvedAttempt() async {
+        let now = Date.now
+        let server = IntakeScript([
+            .challenge("first"), .network(.networkConnectionLost),
+            .challenge("retry"), .failure(400, "invalid_challenge"),
+            .challenge("refreshed"), .failure(400, "invalid_challenge"),
+        ])
+        let form = IssueReportForm(appVersion: "1", os: "", client: server.client(now: now))
+        form.draft.message = "My report"
+        let initialCopy = form.copyText()
+        await form.submit(now: now)
+        await form.submit(now: now)
+        #expect(form.currentFailure(at: now)?.reason == .invalidChallenge)
+        #expect(form.submitLabel == "Retry Report")
+        #expect(form.copyText() == initialCopy)
+    }
+
+    @MainActor
+    @Test func ambiguousResponsesKeepTheAttempt() async {
+        let now = Date.now
+        let failures: [(Int, String, IssueReportError.Reason)] = [
+            (502, "delivery_failed", .deliveryFailed),
+            (503, "service_unavailable", .unavailable),
+            (400, "other", .unexpectedResponse),
+        ]
+        for (status, code, reason) in failures {
+            let server = IntakeScript([.challenge("token"), .failure(status, code)])
+            let form = IssueReportForm(appVersion: "1", os: "", client: server.client(now: now))
+            form.draft.message = "My report"
+            let initialCopy = form.copyText()
+            await form.submit(now: now)
+            #expect(form.currentFailure(at: now)?.reason == reason)
+            #expect(form.submitLabel == "Retry Report")
+            #expect(form.copyText() == initialCopy)
+        }
+    }
+
+    @MainActor
+    @Test func cancellationDuringPOSTPreservesReportIDForRetry() async throws {
+        let postStarted = AsyncStream<Void>.makeStream()
+        let server = IntakeScript([
+            .challenge("first"), .waitForCancellation(postStarted.continuation),
+            .challenge("retry"), .receipt(200, duplicate: true),
+        ])
+        let now = Date.now
+        let form = IssueReportForm(appVersion: "1", os: "", client: server.client(now: now))
+        form.draft.message = "My report"
+        let task = Task {
+            defer { postStarted.continuation.finish() }
+            await form.submit(now: now)
+        }
+        var postEvents = postStarted.stream.makeAsyncIterator()
+        #expect(await postEvents.next() != nil)
+        task.cancel()
+        await task.value
+
+        #expect(form.currentFailure(at: now)?.reason == .cancelled)
+        #expect(form.submitLabel == "Retry Report")
+        await form.submit(now: now)
+        let requests = await server.requests
+        try #require(requests.count == 4)
+        #expect(try requestJSON(requests[1])["reportId"] as? String == requestJSON(requests[3])["reportId"] as? String)
+        #expect(form.submitted)
     }
 }
 
@@ -199,10 +430,12 @@ private func requestJSON(_ request: URLRequest) throws -> [String: Any] {
 
 private actor IntakeScript {
     enum Step {
-        case challenge(String, expiry: Date = .now.addingTimeInterval(60), difficulty: Int = 0)
-        case receipt(Int, duplicate: Bool = false, wrongID: Bool = false)
+        case challenge(String, expiry: Date = .now.addingTimeInterval(60), difficulty: Int = 0, dateHeader: String? = nil)
+        case receipt(Int, duplicate: Bool? = nil, wrongID: Bool = false)
         case failure(Int, String, header: String? = nil, delay: Int? = nil)
         case network(URLError.Code)
+        case redirect
+        case waitForCancellation(AsyncStream<Void>.Continuation)
     }
 
     private var steps: ArraySlice<Step>
@@ -211,10 +444,14 @@ private actor IntakeScript {
     init(_ steps: [Step]) { self.steps = steps[...] }
 
     nonisolated func client(now: Date = .now) -> IssueIntakeClient {
-        IssueIntakeClient(transport: { try await self.respond($0) }, now: { now })
+        client(now: { now })
     }
 
-    private func respond(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+    nonisolated func client(now: @escaping @Sendable () -> Date) -> IssueIntakeClient {
+        IssueIntakeClient(transport: { try await self.respond($0) }, now: now)
+    }
+
+    private func respond(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         requests.append(request)
         let next = steps.popFirst()
         let step = try #require(next, "Unexpected network request")
@@ -222,8 +459,9 @@ private actor IntakeScript {
         var headers: [String: String] = [:]
         var json: [String: Any]
         switch step {
-        case let .challenge(token, expiry, difficulty):
+        case let .challenge(token, expiry, difficulty, dateHeader):
             status = 200
+            headers["Date"] = dateHeader
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             json = ["token": token, "expiresAt": formatter.string(from: expiry), "difficulty": difficulty]
@@ -231,7 +469,7 @@ private actor IntakeScript {
             status = code
             let reportID = try #require(requestJSON(request)["reportId"] as? String)
             json = ["ok": true, "reportId": wrongID ? UUID().uuidString : reportID.uppercased()]
-            if duplicate { json["duplicate"] = true }
+            json["duplicate"] = duplicate
         case let .failure(code, error, header, delay):
             status = code
             headers["Retry-After"] = header
@@ -239,6 +477,14 @@ private actor IntakeScript {
             json["retryAfterSeconds"] = delay
         case let .network(code):
             throw URLError(code)
+        case .redirect:
+            status = 307
+            headers["Location"] = "https://redirect.example.invalid/v1/reports"
+            json = [:]
+        case let .waitForCancellation(started):
+            started.yield(())
+            try await Task.sleep(for: .seconds(5))
+            throw URLError(.timedOut)
         }
         let url = try #require(request.url)
         let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers))

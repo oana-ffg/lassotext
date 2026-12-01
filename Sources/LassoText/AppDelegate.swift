@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import CoreGraphics
 import LassoCore
 import LassoCapture
@@ -103,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reportWindow.show { [weak self] in
             guard let self else { return nil }
             return IssueDiagnostics(appVersion: appVersion, os: osVersion,
-                                    screenRecording: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted(),
+                                    screenRecording: CGPreflightScreenCaptureAccess(),
                                     shortcutRegistered: shortcut != nil, history: diagnosticHistory)
         }
     }

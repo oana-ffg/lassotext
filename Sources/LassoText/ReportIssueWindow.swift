@@ -75,8 +75,8 @@ private struct ReportIssueView: View {
                     Divider()
                     let updates = form.updateDates
                     if !updates.isEmpty {
-                        TimelineView(.explicit([Date.now] + updates)) { _ in
-                            controls(at: .now)
+                        TimelineView(.explicit([Date.now] + updates)) { context in
+                            controls(at: context.date)
                         }
                     } else {
                         controls(at: .now)
@@ -108,6 +108,9 @@ private struct ReportIssueView: View {
                     .labelsHidden()
                     .textContentType(.emailAddress)
             }
+            Text(form.versionDisclosure)
+                .font(.callout)
+                .foregroundStyle(.secondary)
             Toggle("Include diagnostic logs", isOn: Binding(
                 get: { form.draft.diagnostics != nil },
                 set: { enabled in form.draft.setDiagnostics(enabled ? diagnostics() : nil) }
@@ -135,19 +138,22 @@ private struct ReportIssueView: View {
 
     private func controls(at date: Date) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let failure = form.failureMessage(at: date) {
+            let failure = form.failureMessage(at: date)
+            if let failure {
                 Text(failure).foregroundStyle(.red)
-                if let until = form.waitUntil(at: date) {
-                    Text("Retry available at \(until.formatted(date: .abbreviated, time: .standard)).")
-                        .foregroundStyle(.secondary)
-                }
+            }
+            if let until = form.waitUntil(at: date) {
+                Text("Sending available at \(until.formatted(date: .abbreviated, time: .standard)).")
+                    .foregroundStyle(.secondary)
+            }
+            if failure != nil {
                 HStack {
                     Button("Copy Report") { copy(form.copyText(), feedback: "Report copied.") }
                         .disabled(!form.canCopyReport)
                     if let preview = form.draft.diagnostics {
                         Button("Copy Diagnostics") { copy(preview, feedback: "Diagnostics copied.") }
                     }
-                    Button("Open GitHub Issues") {
+                    Button("Open Public GitHub Issues") {
                         if !NSWorkspace.shared.open(Self.issuesURL) {
                             actionFeedback = "Couldn’t open GitHub Issues in your browser."
                         }
@@ -163,8 +169,8 @@ private struct ReportIssueView: View {
                     ProgressView().controlSize(.small)
                     Text("Submitting…").foregroundStyle(.secondary)
                     Button("Cancel", action: cancel)
-                } else if form.canStartSeparateReport {
-                    Button("Start Separate Report", action: form.startSeparateReport)
+                } else if form.canStartSeparateReport(at: date) {
+                    Button("Start Separate Report") { form.startSeparateReport() }
                 } else {
                     Button(form.submitLabel, action: send)
                         .buttonStyle(.borderedProminent)

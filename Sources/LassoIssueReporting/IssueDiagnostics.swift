@@ -31,7 +31,7 @@ package struct IssueDiagnostics: Sendable {
     let text: String
 
     package init(appVersion: String, os: OperatingSystemVersion, screenRecording: Bool,
-                 accessibility: Bool, shortcutRegistered: Bool, history: IssueDiagnosticHistory) {
+                 shortcutRegistered: Bool, history: IssueDiagnosticHistory) {
         #if arch(arm64)
         let architecture = "arm64"
         #elseif arch(x86_64)
@@ -49,7 +49,6 @@ package struct IssueDiagnostics: Sendable {
             "macOS version: \(Self.osName(os))",
             "Architecture: \(architecture)",
             "Screen Recording: \(screenRecording ? "Granted" : "Not granted")",
-            "Accessibility: \(accessibility ? "Granted" : "Not granted")",
             "Global shortcut: \(shortcutRegistered ? "Registered" : "Not registered")",
         ]
         if !history.events.isEmpty {

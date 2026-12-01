@@ -32,6 +32,7 @@ struct IssueReportPayloadTests {
         try atLimit.validate(reportID: id)
         #expect(atLimit.replyTo == "agent+cat@example.com")
         #expect(atLimit.os.isEmpty)
+        #expect(!atLimit.copyText(reportID: id).contains("OS:"))
 
         for bad in [
             IssueReportDetails(appVersion: "1", os: "", message: "\u{FEFF} \r\n"),
@@ -58,15 +59,24 @@ struct IssueReportPayloadTests {
 
         let escapedMessage = String(repeating: "\u{0000}", count: 3_900)
         let emptyLogs = IssueReportDetails(appVersion: "1", os: "", message: escapedMessage, logs: "")
-        let overhead = try emptyLogs.encode(reportID: id, token: "challenge", nonce: "123").count
+        let token = String(repeating: "a", count: 300)
+        let nonce = String(UInt64.max)
+        let overhead = try emptyLogs.encode(reportID: id, token: token, nonce: nonce).count
         let logRoom = IssueReportDetails.maxBodyBytes - overhead
         let atBodyLimit = IssueReportDetails(appVersion: "1", os: "", message: escapedMessage,
                                             logs: String(repeating: "a", count: logRoom))
         try atBodyLimit.validate(reportID: id)
-        let encoded = try atBodyLimit.encode(reportID: id, token: "challenge", nonce: "123")
-        #expect(encoded.count == 65_536)
+        let encoded = try atBodyLimit.encode(reportID: id, token: token, nonce: nonce)
+        #expect(encoded.count == IssueReportDetails.maxBodyBytes)
         #expect(throws: IssueReportError.bodyTooLarge) {
-            try atBodyLimit.encode(reportID: id, token: "challenge", nonce: "1234")
+            try atBodyLimit.encode(reportID: id, token: token + "a", nonce: nonce)
+        }
+
+        let overBudget = IssueReportDetails(appVersion: "1", os: "", message: escapedMessage,
+                                            logs: String(repeating: "a", count: logRoom + 1))
+        #expect(try overBudget.encode(reportID: id, token: "", nonce: "").count < IssueReportDetails.maxBodyBytes)
+        #expect(throws: IssueReportError.bodyTooLarge) {
+            try overBudget.validate(reportID: id)
         }
     }
 
@@ -75,7 +85,7 @@ struct IssueReportPayloadTests {
         history.record(.clipboardWriteFailed)
         let diagnostics = IssueDiagnostics(
             appVersion: "1.2.3", os: OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 1),
-            screenRecording: true, accessibility: false, shortcutRegistered: true, history: history
+            screenRecording: true, shortcutRegistered: true, history: history
         )
         var draft = IssueReportDraft()
         draft.summary = "An issue"
@@ -90,7 +100,7 @@ struct IssueReportPayloadTests {
         #expect(json["logs"] as? String == draft.diagnostics)
         #expect(json["replyTo"] as? String == "contact@example.com")
         #expect(draft.diagnostics?.contains("Screen Recording: Granted") == true)
-        #expect(draft.diagnostics?.contains("Accessibility: Not granted") == true)
+        #expect(draft.diagnostics?.contains("Accessibility:") == false)
         #expect(draft.diagnostics?.contains("Global shortcut: Registered") == true)
         #expect(draft.diagnostics?.contains("Clipboard write failed") == true)
 
@@ -116,12 +126,12 @@ struct IssueReportPayloadTests {
         for unsafe in ["1.2.3\nsecret", "/Users/person/private", "https://example.com?token=secret", "1.2.3\u{2028}"] {
             let text = IssueDiagnostics(
                 appVersion: unsafe, os: OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0),
-                screenRecording: false, accessibility: false, shortcutRegistered: false, history: history
+                screenRecording: false, shortcutRegistered: false, history: history
             ).text
             #expect(!text.contains(unsafe))
             #expect(text.contains("App version: Unavailable"))
             #expect(!text.contains("Selection failed"))
-            #expect(text.split(separator: "\n").count == 6 + 1 + 16)
+            #expect(text.split(separator: "\n").count == 5 + 1 + 16)
         }
     }
 }

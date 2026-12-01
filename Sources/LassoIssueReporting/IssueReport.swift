@@ -17,6 +17,7 @@ struct IssueReportDetails: Equatable, Sendable {
     static let project = "lassotext"
     static let maxBodyBytes = 65_536
     static let maxLogBytes = 50_000
+    private static let challengeByteAllowance = 320
 
     let appVersion: String
     let os: String
@@ -60,8 +61,11 @@ struct IssueReportDetails: Equatable, Sendable {
         if let logs, logs.utf8.count > Self.maxLogBytes {
             throw IssueReportError.bodyTooLarge
         }
-        // Reject bodies that already exceed the limit before asking for a challenge.
-        _ = try encode(reportID: reportID, token: "", nonce: "")
+        // Leave room for the challenge token and nonce before requesting them.
+        let data = try encode(reportID: reportID, token: "", nonce: "")
+        guard data.count <= Self.maxBodyBytes - Self.challengeByteAllowance else {
+            throw IssueReportError.bodyTooLarge
+        }
     }
 
     func encode(reportID: UUID, token: String, nonce: String) throws -> Data {
@@ -94,9 +98,9 @@ struct IssueReportDetails: Equatable, Sendable {
         let header = [
             "Project: \(Self.project)",
             "App version: \(appVersion)",
-            "OS: \(os)",
+            os.isEmpty ? nil : "OS: \(os)",
             "Report ID: \(reportID.uuidString.lowercased())",
-        ].joined(separator: "\n")
+        ].compactMap { $0 }.joined(separator: "\n")
         return [header, summary.isEmpty ? nil : summary, message].compactMap { $0 }.joined(separator: "\n\n")
     }
 

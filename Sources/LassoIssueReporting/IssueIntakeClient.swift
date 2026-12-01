@@ -49,7 +49,7 @@ struct IssueReportError: Error, Equatable {
         case .offline: "You’re offline. Reconnect and try again, or copy your report."
         case .network: "Couldn’t reach the reporting service. Check your connection and try again."
         case .cancelled: "Submission stopped. If delivery had already started, retrying will check the same report."
-        case .retryExpired: "The previous delivery outcome is unknown. The retry window has ended. You can copy your report or open GitHub Issues."
+        case .retryExpired: "The previous delivery outcome is unknown. The retry window has ended. You can copy this draft or start a separate report."
         }
     }
 }
@@ -72,14 +72,14 @@ struct IssueIntakeClient: Sendable {
 
         while true {
             try checkRetryDeadline(retryDeadline)
-            let challenge = try await requestChallenge()
+            let (challenge, deadline) = try await requestChallenge()
             let body: Data
             do {
                 let nonce = try await IssueProofOfWork.solve(token: challenge.token, difficulty: challenge.difficulty,
-                                                            expiresAt: min(challenge.expiresAt, retryDeadline))
+                                                            deadline: min(deadline, retryDeadline), now: now)
                 body = try details.encode(reportID: reportID, token: challenge.token, nonce: nonce)
                 try checkRetryDeadline(retryDeadline)
-                guard now() < challenge.expiresAt else { throw IssueReportError.invalidChallenge }
+                guard now() < deadline else { throw IssueReportError.invalidChallenge }
             } catch let error as IssueReportError where error == .invalidChallenge {
                 try checkRetryDeadline(retryDeadline)
                 guard !refreshedExpiredChallenge else { throw error }
@@ -109,9 +109,10 @@ struct IssueIntakeClient: Sendable {
         }
     }
 
-    private func requestChallenge() async throws -> Challenge {
+    private func requestChallenge() async throws -> (Challenge, deadline: Date) {
         let request = URLRequest(url: Self.baseURL.appending(path: "v1/challenge"))
         let (data, response) = try await perform(request)
+        let receivedAt = now()
         guard response.statusCode == 200 else { throw responseError(data, response) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -125,7 +126,10 @@ struct IssueIntakeClient: Sendable {
               !challenge.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (0...24).contains(challenge.difficulty)
         else { throw IssueReportError.unexpectedResponse }
-        return challenge
+        let remaining = httpDate(response.value(forHTTPHeaderField: "Date")).map {
+            min(max(0, challenge.expiresAt.timeIntervalSince($0)), 300)
+        } ?? 270
+        return (challenge, receivedAt.addingTimeInterval(remaining))
     }
 
     private func checkRetryDeadline(_ deadline: Date) throws {
@@ -153,12 +157,12 @@ struct IssueIntakeClient: Sendable {
         let reason: IssueReportError.Reason
         switch (response.statusCode, failure?.error) {
         case (400, "invalid_challenge"): reason = .invalidChallenge
-        case (400, _): reason = .rejectedReport
+        case (400, "invalid_report"), (400, "invalid_json"), (415, _): reason = .rejectedReport
         case (409, "report_pending"): reason = .pending
         case (409, "report_id_conflict"): reason = .conflict
         case (413, _): reason = .bodyTooLarge
         case (429, "duplicate_report"): reason = .duplicateReport
-        case (429, _): reason = .rateLimited
+        case (429, "rate_limited"): reason = .rateLimited
         case (502, _): reason = .deliveryFailed
         case (503, _): reason = .unavailable
         default: reason = .unexpectedResponse
@@ -176,11 +180,16 @@ struct IssueIntakeClient: Sendable {
         if let seconds = Int(value), seconds >= 0 {
             return receivedAt.addingTimeInterval(Double(seconds))
         }
+        return httpDate(value)
+    }
+
+    private func httpDate(_ header: String?) -> Date? {
+        guard let header else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        return formatter.date(from: value)
+        return formatter.date(from: header)
     }
 
     private static let session: URLSession = {
@@ -219,7 +228,7 @@ struct IssueIntakeClient: Sendable {
     }
 }
 
-private final class DeclineRedirects: NSObject, URLSessionTaskDelegate {
+final class DeclineRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)

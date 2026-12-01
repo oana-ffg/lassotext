@@ -39,7 +39,19 @@ package final class IssueReportForm: ObservableObject {
     }
 
     package var canCopyReport: Bool { !details.message.isEmpty || !details.summary.isEmpty }
-    package var canStartSeparateReport: Bool { failure?.reason == .conflict && matchingAttempt != nil }
+    package var versionDisclosure: String {
+        let details = details
+        guard !details.appVersion.isEmpty, !details.os.isEmpty else {
+            return "Reports include the LassoText and macOS versions and go to FireFun Games."
+        }
+        return "Includes LassoText \(details.appVersion) and \(details.os). Sent to FireFun Games."
+    }
+
+    package func canStartSeparateReport(at date: Date) -> Bool {
+        guard !isSubmitting, matchingAttempt != nil else { return false }
+        let reason = currentFailure(at: date)?.reason
+        return reason == .conflict || reason == .retryExpired
+    }
 
     package var submitLabel: String {
         if matchingAttempt != nil { return "Retry Report" }
@@ -51,16 +63,19 @@ package final class IssueReportForm: ObservableObject {
     }
 
     package func failureMessage(at date: Date) -> String? {
+        currentFailure(at: date)?.message
+    }
+
+    func currentFailure(at date: Date) -> IssueReportError? {
         if let deadline = matchingAttempt?.retryDeadline, date >= deadline {
-            return IssueReportError(.retryExpired).message
+            return IssueReportError(.retryExpired)
         }
-        return failure?.message
+        return failure
     }
 
     package func canSubmit(at date: Date) -> Bool {
-        guard !isSubmitting, !details.message.isEmpty, !canStartSeparateReport else { return false }
+        guard !isSubmitting, !details.message.isEmpty, !canStartSeparateReport(at: date) else { return false }
         if let retryAt, date < retryAt { return false }
-        if let deadline = matchingAttempt?.retryDeadline, date >= deadline { return false }
         return true
     }
 
@@ -73,8 +88,8 @@ package final class IssueReportForm: ObservableObject {
         details.copyText(reportID: matchingAttempt?.id ?? draftID)
     }
 
-    package func startSeparateReport() {
-        guard canStartSeparateReport else { return }
+    package func startSeparateReport(at date: Date = .now) {
+        guard canStartSeparateReport(at: date) else { return }
         attempt = nil
         failure = nil
     }
@@ -91,9 +106,11 @@ package final class IssueReportForm: ObservableObject {
         do {
             try details.validate(reportID: reportID)
         } catch let error as IssueReportError {
+            attempt = nil
             failure = error
             return
         } catch {
+            attempt = nil
             failure = .unexpectedResponse
             return
         }
@@ -117,6 +134,16 @@ package final class IssueReportForm: ObservableObject {
         } catch let error as IssueReportError {
             failure = error
             retryAt = error.retryAt
+            switch error.reason {
+            case .invalidForm, .rejectedReport, .bodyTooLarge, .rateLimited, .duplicateReport:
+                attempt = nil
+            case .invalidChallenge:
+                // A failed challenge leaves the outcome of an earlier POST unresolved.
+                attempt = previousAttempt
+            case .pending, .conflict, .deliveryFailed, .unavailable, .unexpectedResponse,
+                 .offline, .network, .cancelled, .retryExpired:
+                break
+            }
         } catch {
             failure = .unexpectedResponse
         }
