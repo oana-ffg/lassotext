@@ -78,6 +78,7 @@ struct SettingsView: View {
                 ))
                 LabeledContent("Version \(version)") {
                     Button("Check for Updates…") { updates.checkForUpdates() }
+                        .disabled(!updates.canCheckForUpdates)
                 }
                 if let issue = updates.issue {
                     Text(issue).font(.callout).foregroundStyle(.red)

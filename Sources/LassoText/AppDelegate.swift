@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var reportWindow = ReportIssueWindow(appVersion: appVersion, os: IssueDiagnostics.osName(osVersion))
     private lazy var updates = UpdateController { [weak self] in
         guard let self else { return false }
-        return !busy && !reportWindow.isVisible && settingsWindow?.isVisible != true
+        return !busy && NSApp.modalWindow == nil && !reportWindow.isOpen && settingsWindow?.isOpen != true
     }
     private var busy = false { didSet { updates.installIfIdle() } }
     private var preparations = 0
@@ -79,11 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startUpdates() {
-        updates.$issue.compactMap { $0 }
+        updates.$issue.dropFirst().removeDuplicates()
             .sink { [weak self] issue in
-                self?.diagnosticHistory.record(.updateFailed)
-                self?.logger.error("\(issue, privacy: .public)")
-                self?.setStatus(issue)
+                if let issue {
+                    self?.diagnosticHistory.record(.updateFailed)
+                    self?.logger.error("\(issue, privacy: .public)")
+                }
+                self?.showIdleStatus(updateIssue: issue)
             }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
@@ -100,13 +102,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 try await recognizer.prepare(language: Preferences.recognitionLanguage(language))
                 logger.notice("Text recognition prepared")
+                preparations -= 1
+                showIdleStatus(updateIssue: updates.issue)
             } catch {
+                preparations -= 1
                 diagnosticHistory.record(.recognitionPreparationFailed)
+                setStatus("Text recognition could not be prepared")
                 showError(error)
             }
-            preparations -= 1
-            if !busy, preparations == 0 { setStatus("Ready to capture") }
         }
+    }
+
+    private func showIdleStatus(updateIssue: String?) {
+        guard !busy, preparations == 0 else { return }
+        setStatus(updateIssue ?? "Ready to capture")
     }
 
     private func makeMenu() {
@@ -168,7 +177,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 setStatus("Drag an area")
                 overlay.show(displays) { [weak self] result in self?.selectionFinished(result) }
             } catch {
-                busy = false
+                // Stay busy until the alert closes, so that an update cannot relaunch over it.
+                defer { busy = false }
                 setStatus("Capture failed")
                 let captureError = error as NSError
                 if captureError.domain == SCStreamError.errorDomain,
@@ -190,9 +200,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch result {
         case .failure(let error):
             diagnosticHistory.record(.selectionFailed)
-            busy = false
             setStatus("Capture failed")
             showError(error)
+            busy = false
         case .success(nil):
             diagnosticHistory.record(.selectionCancelled)
             busy = false
@@ -237,14 +247,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "Enable LassoText in System Settings → Privacy & Security → Screen & System Audio Recording. If macOS asks, quit and reopen LassoText, then press \(CaptureShortcut.label). Captures stay on this Mac."
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Later")
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn { openScreenRecordingSettings() }
+        if present(alert) == .alertFirstButtonReturn { openScreenRecordingSettings() }
     }
 
     private func showError(_ error: Error) {
-        let alert = NSAlert(error: error)
+        present(NSAlert(error: error))
+    }
+
+    @discardableResult
+    private func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
         NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        // Alerts close without a willClose notification.
+        defer { updates.installIfIdle() }
+        return alert.runModal()
     }
 }
 

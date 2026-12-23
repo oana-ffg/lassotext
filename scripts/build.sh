@@ -13,6 +13,7 @@ esac
 swift build "${options[@]}"
 bin_dir="$(swift build "${options[@]}" --show-bin-path)"
 app="$PWD/dist/LassoText.app"
+rm -rf "$app" # Generated, and leftovers would be signed and shipped.
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp "$bin_dir/LassoText" "$app/Contents/MacOS/LassoText"
 cp Resources/Info.plist "$app/Contents/Info.plist"

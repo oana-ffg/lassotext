@@ -8,7 +8,7 @@ final class ReportIssueWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var submission: Task<Void, Never>?
 
-    var isVisible: Bool { window?.isVisible ?? false }
+    var isOpen: Bool { window?.isOpen ?? false }
 
     init(appVersion: String, os: String) {
         form = IssueReportForm(appVersion: appVersion, os: os)
@@ -47,6 +47,11 @@ final class ReportIssueWindow: NSObject, NSWindowDelegate {
             self?.submission = nil
         }
     }
+}
+
+extension NSWindow {
+    /// A minimized window is not visible, but the user is still using it.
+    var isOpen: Bool { isVisible || isMiniaturized }
 }
 
 private struct ReportIssueView: View {

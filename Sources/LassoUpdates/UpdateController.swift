@@ -8,6 +8,8 @@ import Sparkle
 @MainActor
 package final class UpdateController: NSObject, ObservableObject, @preconcurrency SPUUpdaterDelegate {
     @Published package private(set) var updatesAutomatically = false
+    /// False while an update is already in progress or the updater failed to start.
+    @Published package private(set) var canCheckForUpdates = false
     /// Why the last update cycle failed, until one succeeds.
     @Published package private(set) var issue: String?
 
@@ -29,12 +31,15 @@ package final class UpdateController: NSObject, ObservableObject, @preconcurrenc
         setUpdatesAutomatically(updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates)
         // Sparkle forwards these from UserDefaults KVO, which can fire on a
         // background thread when preferences change outside the app.
-        let relink: @Sendable (Bool) -> Void = { [weak self] enabled in
+        let onMain: @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void = { action in
             if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.setUpdatesAutomatically(enabled) }
+                MainActor.assumeIsolated(action)
             } else {
-                Task { @MainActor in self?.setUpdatesAutomatically(enabled) }
+                Task { @MainActor in action() }
             }
+        }
+        let relink: @Sendable (Bool) -> Void = { [weak self] enabled in
+            onMain { self?.setUpdatesAutomatically(enabled) }
         }
         observations = [
             updater.observe(\.automaticallyDownloadsUpdates, options: [.new]) { _, change in
@@ -42,6 +47,10 @@ package final class UpdateController: NSObject, ObservableObject, @preconcurrenc
             },
             updater.observe(\.automaticallyChecksForUpdates, options: [.new]) { _, change in
                 if let enabled = change.newValue { relink(enabled) }
+            },
+            updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] _, change in
+                guard let canCheck = change.newValue else { return }
+                onMain { self?.canCheckForUpdates = canCheck }
             },
         ]
         do { try updater.start() }
