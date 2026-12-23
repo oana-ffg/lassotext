@@ -36,6 +36,13 @@ struct RecognitionTests {
         await #expect(throws: RecognitionError.self) { try await recognizer.recognize(image, language: "invalid") }
     }
 
+    @Test func preparesAutomaticAndChosenLanguages() async throws {
+        let recognizer = TextRecognizer()
+        try await recognizer.prepare()
+        try await recognizer.prepare(language: "da-DK")
+        await #expect(throws: RecognitionError.self) { try await recognizer.prepare(language: "invalid") }
+    }
+
     @MainActor private func render(_ text: String, dark: Bool = false) throws -> CGImage {
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1500, pixelsHigh: 300,
                                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,

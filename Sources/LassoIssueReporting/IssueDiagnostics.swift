@@ -8,9 +8,11 @@ package enum IssueDiagnosticEvent: String, Sendable {
     case screenCaptureFailed = "Screen capture failed"
     case selectionFailed = "Selection failed"
     case selectionCancelled = "Selection ended without a capture"
+    case recognitionPreparationFailed = "Text recognition preparation failed"
     case recognitionFailed = "Text recognition failed"
     case clipboardWriteFailed = "Clipboard write failed"
     case captureCompleted = "Capture completed"
+    case updateFailed = "Update failed"
 }
 
 package struct IssueDiagnosticHistory {

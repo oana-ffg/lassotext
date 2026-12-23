@@ -8,6 +8,8 @@ final class ReportIssueWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var submission: Task<Void, Never>?
 
+    var isVisible: Bool { window?.isVisible ?? false }
+
     init(appVersion: String, os: String) {
         form = IssueReportForm(appVersion: appVersion, os: os)
     }

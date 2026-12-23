@@ -1,9 +1,12 @@
 import AppKit
 
-/// A crisp template version of the app's lasso and text, drawn at native scale.
 @MainActor
 enum MenuBarIcon {
-    static func makeImage() -> NSImage {
+    static let idle = makeLasso()
+    static let reading = NSImage(systemSymbolName: "hourglass", accessibilityDescription: "LassoText is reading text")
+
+    /// A crisp template version of the app's lasso and text, drawn at native scale.
+    private static func makeLasso() -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.setStroke()
             let lasso = NSBezierPath()

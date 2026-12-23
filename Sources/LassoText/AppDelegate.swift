@@ -1,9 +1,11 @@
 import AppKit
+import Combine
 import CoreGraphics
 import LassoCore
 import LassoCapture
 import LassoIssueReporting
 import LassoMenuBar
+import LassoUpdates
 import ScreenCaptureKit
 import OSLog
 import SwiftUI
@@ -15,13 +17,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let overlay = SelectionOverlay()
     private var shortcut: GlobalShortcut?
     private var menuBar: MenuBarController!
-    private let logger = Logger(subsystem: "io.github.oana-ffg.LassoText", category: "Workflow")
+    private let logger = Logger(subsystem: "com.firefungames.lassotext", category: "Workflow")
     private var settingsWindow: NSWindow?
     private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     private let osVersion = ProcessInfo.processInfo.operatingSystemVersion
     private var diagnosticHistory = IssueDiagnosticHistory()
     private lazy var reportWindow = ReportIssueWindow(appVersion: appVersion, os: IssueDiagnostics.osName(osVersion))
-    private var busy = false
+    private lazy var updates = UpdateController { [weak self] in
+        guard let self else { return false }
+        return !busy && !reportWindow.isVisible && settingsWindow?.isVisible != true
+    }
+    private var busy = false { didSet { updates.installIfIdle() } }
+    private var preparations = 0
+    private var subscriptions: Set<AnyCancellable> = []
     private var languages: [String] = []
     private var screenObserver: NSObjectProtocol?
     private var previousApp: NSRunningApplication?
@@ -47,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.overlay.cancel() } }
+        // Publishes the current language immediately, then every change.
+        preferences.$language
+            .sink { [weak self] language in self?.prepareRecognition(language: language) }
+            .store(in: &subscriptions)
+        startUpdates()
         if !UserDefaults.standard.bool(forKey: "hasOpened") {
             UserDefaults.standard.set(true, forKey: "hasOpened")
             showSettings()
@@ -65,6 +78,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
     }
 
+    private func startUpdates() {
+        updates.$issue.compactMap { $0 }
+            .sink { [weak self] issue in
+                self?.diagnosticHistory.record(.updateFailed)
+                self?.logger.error("\(issue, privacy: .public)")
+                self?.setStatus(issue)
+            }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
+            .receive(on: DispatchQueue.main) // The window still counts as visible until the notification returns.
+            .sink { [weak self] _ in self?.updates.installIfIdle() }
+            .store(in: &subscriptions)
+        updates.start()
+    }
+
+    private func prepareRecognition(language: String) {
+        preparations += 1
+        if !busy { setStatus("Preparing text recognition…") }
+        Task {
+            do {
+                try await recognizer.prepare(language: Preferences.recognitionLanguage(language))
+                logger.notice("Text recognition prepared")
+            } catch {
+                diagnosticHistory.record(.recognitionPreparationFailed)
+                showError(error)
+            }
+            preparations -= 1
+            if !busy, preparations == 0 { setStatus("Ready to capture") }
+        }
+    }
+
     private func makeMenu() {
         menuBar = MenuBarController(
             shortcut: CaptureShortcut.symbols,
@@ -81,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showSettings() {
         if settingsWindow == nil {
-            let view = SettingsView(preferences: preferences, languages: languages) { [weak self] in
+            let view = SettingsView(preferences: preferences, updates: updates, version: appVersion, languages: languages) { [weak self] in
                 self?.settingsWindow?.orderOut(nil)
                 self?.beginCapture()
             } reportIssue: { [weak self] in
@@ -109,7 +153,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func beginCapture(returningTo application: NSRunningApplication? = nil) {
         logger.notice("Capture requested; busy: \(self.busy)")
-        guard !busy else { return }
+        guard !busy else {
+            NSSound.beep()
+            return
+        }
         let menuApplication = menuBar.close()
         busy = true
         previousApp = application ?? menuApplication ?? NSWorkspace.shared.frontmostApplication
@@ -151,11 +198,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             busy = false
             setStatus(CaptureShortcut.label)
         case .success(let image?):
-            setStatus("Reading text…")
-            let language = preferences.language == "auto" ? nil : preferences.language
+            setStatus(preparations > 0 ? "Preparing text recognition…" : "Reading text…")
+            menuBar.setReading(true)
+            let language = Preferences.recognitionLanguage(preferences.language)
             let keepLineBreaks = preferences.keepLineBreaks
             Task {
                 defer {
+                    menuBar.setReading(false)
                     busy = false
                     logger.notice("Recognition finished; capture ready again")
                 }

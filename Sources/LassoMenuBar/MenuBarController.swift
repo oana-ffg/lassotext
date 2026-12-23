@@ -33,7 +33,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             quit: { [weak self] in self?.close(); quit() }
         ))
         if let button = item.button {
-            button.image = MenuBarIcon.makeImage()
+            button.image = MenuBarIcon.idle
             button.setAccessibilityLabel("LassoText")
             button.toolTip = "LassoText · \(shortcut)"
             button.target = self
@@ -45,6 +45,11 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     public func setStatus(_ message: String) {
         state.message = message
         item.button?.toolTip = "LassoText · \(message)"
+    }
+
+    /// Shows in the menu bar itself that LassoText is still reading a selection.
+    public func setReading(_ reading: Bool) {
+        item.button?.image = reading ? MenuBarIcon.reading : MenuBarIcon.idle
     }
 
     @objc func togglePanel(_ sender: Any?) {

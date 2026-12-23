@@ -105,7 +105,7 @@ struct MenuBarInteractionTests {
     }
 
     @Test func iconUsesTheSystemTemplateColor() {
-        let image = MenuBarIcon.makeImage()
+        let image = MenuBarIcon.idle
         #expect(image.isTemplate)
         #expect(image.size == NSSize(width: 18, height: 18))
     }

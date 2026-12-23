@@ -1,4 +1,5 @@
 import AppKit
+import LassoUpdates
 import ServiceManagement
 import SwiftUI
 
@@ -14,10 +15,17 @@ final class Preferences: ObservableObject {
         keepLineBreaks = UserDefaults.standard.bool(forKey: "keepLineBreaks")
         playSound = UserDefaults.standard.bool(forKey: "playSound")
     }
+
+    /// The recognizer's language for a stored choice; nil detects it automatically.
+    static func recognitionLanguage(_ choice: String) -> String? {
+        choice == "auto" ? nil : choice
+    }
 }
 
 struct SettingsView: View {
     @ObservedObject var preferences: Preferences
+    @ObservedObject var updates: UpdateController
+    let version: String
     let languages: [String]
     let capture: () -> Void
     let reportIssue: () -> Void
@@ -65,7 +73,16 @@ struct SettingsView: View {
                             launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
-            }.formStyle(.grouped).frame(height: 190)
+                Toggle("Update automatically", isOn: Binding(
+                    get: { updates.updatesAutomatically }, set: { updates.setUpdatesAutomatically($0) }
+                ))
+                LabeledContent("Version \(version)") {
+                    Button("Check for Updates…") { updates.checkForUpdates() }
+                }
+                if let issue = updates.issue {
+                    Text(issue).font(.callout).foregroundStyle(.red)
+                }
+            }.formStyle(.grouped).frame(height: updates.issue == nil ? 270 : 310)
             Text("Recognition runs entirely on your Mac. Captures are held in memory and discarded after recognition. Escape or right-click cancels.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {

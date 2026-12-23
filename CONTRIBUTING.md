@@ -9,6 +9,7 @@ Before opening a pull request, run:
 ```sh
 swift build -Xswiftc -warnings-as-errors
 swift test
+python3 -B -m unittest discover -s scripts/tests
 ./scripts/build.sh
 ```
 

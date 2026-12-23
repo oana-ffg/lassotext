@@ -19,9 +19,24 @@ TextSniper. Press **Command + Shift + 2** (the same default as TextSniper), drag
 paste it wherever you need it. Escape or right-click cancels.
 
 Built with Swift, AppKit, ScreenCaptureKit, and Apple Vision. MIT licensed.
-Recognition works offline. LassoText uses the network when you choose to send an
-issue report. It requires no accounts, saves no captures, and collects no analytics.
+Recognition works offline. LassoText uses the network to check for updates, which
+you can turn off, and when you choose to send an issue report. It requires no accounts, saves no captures, and collects no analytics.
 This is an independent project, unaffiliated with TextSniper.
+
+## Install
+
+Download the ZIP from the [latest release](https://github.com/oana-ffg/lassotext/releases/latest),
+extract **LassoText.app**, and move it to `/Applications`. Releases are signed with
+a Developer ID, notarized by Apple, and run on Apple silicon and Intel Macs.
+
+LassoText checks GitHub for signed updates once a day, installs them in the
+background, and relaunches when you are not capturing and none of its windows are
+open. Turn off **Update automatically** in Settings to stop this, or choose
+**Check for Updates…** there at any time.
+
+Version 0.1.0 cannot update itself. Replace it with the latest release once, then
+allow Screen Recording and set your preferences again, because the app's
+identifier changed in 0.2.0.
 
 ## Build and run
 
@@ -41,7 +56,8 @@ The menu bar uses a monochrome lasso mark that follows the system appearance.
 Click it to toggle a nonmodal panel with **Capture Text**, **Settings**, **Report Issue…**, and
 **Quit**. Click again, click outside, or press Escape to dismiss it. Opening the
 panel does not capture or freeze your screen. Settings
-include recognition language, line breaks, copy sound, and opt-in start at login.
+include recognition language, line breaks, copy sound, opt-in start at login, and
+updates.
 If another app owns Command + Shift + 2, LassoText shows the registration error;
 capture remains available from its menu.
 
@@ -74,8 +90,11 @@ accuracy. Vision's reading order is preserved. Line breaks can be flattened.
   written to disk or sent over the network. The recognized text goes to the
   system clipboard, which other apps and clipboard managers may read.
 - Cancelling, empty selections, and failed recognition leave the clipboard alone.
-  Errors appear visibly. A successful copy changes the menu icon and optionally
-  plays a sound.
+  Errors appear visibly. The menu bar icon becomes an hourglass while LassoText
+  reads your selection. A successful copy optionally plays a sound.
+- After a macOS update, macOS prepares its text recognition again, which can take
+  most of a minute. LassoText does this in the background when it starts. A capture
+  made before it finishes waits for it.
 - Protected video or other content macOS refuses to capture cannot be recognized.
 
 ## Report an issue
@@ -105,6 +124,7 @@ swift test
 capture and selection windows. The app target owns the global hotkey,
 preferences, and clipboard.
 `LassoMenuBar` owns the nonmodal status panel and native template icon.
+`LassoUpdates` owns Sparkle updates and when they may install.
 `LassoIssueReporting` owns report validation, diagnostics, and the intake protocol.
 Tests exercise real Vision recognition of rendered English, Romanian, and Danish
 text on light and dark backgrounds, line breaks, blank input, unsupported
@@ -112,17 +132,16 @@ languages, Retina scaling, clipping, and reverse drags. Selection tests also
 bound the area invalidated during a synthetic 4K drag and compare partial
 repaints with full in-memory renders at 1× and 2× scale. The primary-language test
 requires an OS whose Vision engine supports those languages. CI compiles all
-tests and runs the deterministic geometry, selection, and issue reporting suites. Run the complete
+tests and runs the deterministic geometry, selection, issue reporting, and update suites. Run the complete
 `swift test` suite locally to verify OCR accuracy: the initial hosted macOS runner exceeded
 its 15-minute timeout running Vision recognition. The local AppKit panel tests
 exercise a real popover in a window host, including repeat clicks, outside event
 delivery, and Escape; they require a graphical macOS session.
 
 The packaging script creates a complete `.app`, generates its vector-derived
-icon, and signs it locally. Set `CODE_SIGN_IDENTITY` to a Developer ID identity
-for distribution signing. Local ad-hoc builds are **not notarized**. Public
-binary distribution requires Developer ID signing and Apple notarization; the
-source can be built locally without either. Rebuilding an ad-hoc signed app can
+icon, and signs it locally. Set `CODE_SIGN_IDENTITY` to sign with your own
+identity. Local builds are **not notarized**; see [docs/releases.md](docs/releases.md)
+for public releases. Rebuilding an ad-hoc signed app can
 require granting Screen Recording permission again. If the switch is already on
 but capture still reports access denied, remove only LassoText from that privacy
 list, add the current `/Applications/LassoText.app` again, and choose **Quit &

@@ -14,7 +14,7 @@ final class GlobalShortcut {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private let action: () -> Void
-    private let logger = Logger(subsystem: "io.github.oana-ffg.LassoText", category: "Shortcut")
+    private let logger = Logger(subsystem: "com.firefungames.lassotext", category: "Shortcut")
 
     init(action: @escaping () -> Void) throws {
         self.action = action
