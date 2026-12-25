@@ -10,8 +10,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Build with warnings as errors
         run: swift build -Xswiftc -warnings-as-errors
-      - name: Compile tests and verify geometry, selection drawing, issue reporting, and updates
-        run: swift test --disable-xctest --filter 'SelectionGeometryTests|SelectionViewTests|IssueReport.*Tests|UpdateInstallationGateTests'
+      # Local only: Vision recognition is too slow here, and the panel needs a desktop session.
+      - name: Compile all tests and run every suite except recognition and the menu bar panel
+        run: swift test --disable-xctest --skip 'RecognitionTests|MenuBarInteractionTests'
         timeout-minutes: 3
       - name: Check release tooling
         run: python3 -B -m unittest discover -s scripts/tests -v

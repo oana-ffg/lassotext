@@ -148,7 +148,7 @@ def signing_identity(certificate, key_entry):
         cleanup_preserving_error(lambda: (encrypted_bundle.unlink(missing_ok=True), remove_keychain(root, keychain)))
 
 
-def verify_publisher(path, identifier, team, *, runtime=True):
+def verify_publisher(path, identifier, team):
     if not re.fullmatch(r"[A-Z0-9]{10}", team or ""):
         raise ValueError("Invalid signing team")
     if not re.fullmatch(r"[A-Za-z0-9.-]+", identifier):
@@ -163,7 +163,7 @@ def verify_publisher(path, identifier, team, *, runtime=True):
     if result.returncode:
         raise ValueError("Cannot read code signature")
     info = result.stderr.decode(errors="replace")
-    if (runtime and "(runtime)" not in info) or "Timestamp=" not in info:
+    if "(runtime)" not in info or "Timestamp=" not in info:
         raise ValueError("Release requires hardened runtime and an Apple secure timestamp")
     designated = run("/usr/bin/codesign", "--display", "--requirements", "-", path).decode()
     if "cdhash" in designated:
@@ -176,14 +176,11 @@ def accepted(result):
         raise ValueError("Apple did not accept the notarization submission")
 
 
-def sign(path, identifier, team, identity, *, runtime=True, entitlements=None):
+def sign(path, identifier, team, identity):
     keychain, fingerprint = identity
-    options = ["--options", "runtime"] if runtime else []
-    if entitlements:
-        options += ["--entitlements", entitlements]
     run("/usr/bin/codesign", "--force", "--sign", fingerprint, "--keychain", keychain,
-        "--identifier", identifier, "--timestamp", *options, path)
-    verify_publisher(path, identifier, team, runtime=runtime)
+        "--identifier", identifier, "--timestamp", "--options", "runtime", path)
+    verify_publisher(path, identifier, team)
 
 
 def notary_credentials(entry):

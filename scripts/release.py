@@ -23,8 +23,8 @@ SIGN_UPDATE_SHA256 = "d5f33cc116c978d7a50b8b0b34363842db3145ebc4f9ec99f6605b38c2
 IDENTIFIER = "com.firefungames.lassotext"
 REPOSITORY = "https://github.com/oana-ffg/lassotext"
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-# The same suites as CI. The Vision and panel tests need a warm model cache and a desktop session.
-RELEASE_TESTS = "SelectionGeometryTests|SelectionViewTests|IssueReport.*Tests|UpdateInstallationGateTests"
+# Skipped here and in CI: these need a warm Vision model cache and a desktop session.
+LOCAL_ONLY_TESTS = "RecognitionTests|MenuBarInteractionTests"
 
 
 def sha256(path):
@@ -166,7 +166,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="lassotext-release-", dir=TEMP_ROOT))
     try:
         print(f"Building {commit}: {version} ({build}); test={args.test}", flush=True)
-        run("swift", "test", "--disable-xctest", "--filter", RELEASE_TESTS)
+        run("swift", "test", "--disable-xctest", "--skip", LOCAL_ONLY_TESTS)
         run(ROOT / "scripts/build.sh", "release", "--universal")
         if run("git", "status", "--porcelain").strip():
             raise ValueError("The build changed files in the reviewed commit")

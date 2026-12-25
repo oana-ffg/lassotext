@@ -81,6 +81,43 @@ struct SelectionViewTests {
         #expect(try #require(result).get() == nil)
     }
 
+    @Test func copiesThePixelsShownUnderTheDrag() throws {
+        // Four differently shaded quarters, so a flipped or shifted crop shows a different shade.
+        let context = try #require(CGContext(data: nil, width: 640, height: 480, bitsPerComponent: 8,
+            bytesPerRow: 640 * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        for (index, origin) in [(0, 0), (320, 0), (0, 240), (320, 240)].enumerated() {
+            context.setFillColor(CGColor(red: 0.2 + 0.2 * CGFloat(index), green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: origin.0, y: origin.1, width: 320, height: 240))
+        }
+        var result: Result<CGImage?, Error>?
+        let view = RecordingSelectionView(image: try #require(context.makeImage())) { result = $0 }
+        view.frame.size = NSSize(width: 320, height: 240)
+
+        var shades: Set<Int> = []
+        for origin in [NSPoint(x: 20, y: 10), NSPoint(x: 180, y: 10), NSPoint(x: 20, y: 130), NSPoint(x: 180, y: 130)] {
+            result = nil
+            view.mouseDown(with: try mouse(.leftMouseDown, at: origin))
+            let end = NSPoint(x: origin.x + 100, y: origin.y + 20)
+            view.mouseDragged(with: try mouse(.leftMouseDragged, at: end))
+            let shown = try bitmap(width: 320, height: 240)
+            draw(view, into: shown, scale: 1, rects: [view.bounds])
+            view.mouseUp(with: try mouse(.leftMouseUp, at: end))
+            let copied = NSBitmapImageRep(cgImage: try #require(try result?.get()))
+            // Bitmap rows count down from the top; view points count up from the bottom.
+            let shownShade = red(shown, x: Int(origin.x) + 50, y: 240 - Int(origin.y) - 10)
+            #expect(abs(red(copied, x: 100, y: 20) - shownShade) <= 2)
+            shades.insert(shownShade)
+        }
+        #expect(shades.count == 4, "Each quarter must be distinguishable for this comparison to mean anything")
+    }
+
+    private func red(_ bitmap: NSBitmapImageRep, x: Int, y: Int) -> Int {
+        var pixel = [Int](repeating: 0, count: 4)
+        bitmap.getPixel(&pixel, atX: x, y: y)
+        return pixel[0]
+    }
+
     private func mouse(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
         try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
