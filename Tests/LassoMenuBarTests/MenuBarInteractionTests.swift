@@ -5,10 +5,14 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct MenuBarInteractionTests {
+    /// AppKit must finish launching exactly once, whichever test runs first.
+    private static let launchApplication: Void = {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.finishLaunching()
+    }()
+
     @Test func panelTogglesAndLeavesOutsideClicksAlone() throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        app.finishLaunching()
+        Self.launchApplication
         // A CLI test runner has no system menu-bar scene. Anchor the same real
         // popover and event routing to an ordinary AppKit window instead.
         let host = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 260, height: 80),
@@ -94,7 +98,7 @@ struct MenuBarInteractionTests {
     }
 
     @Test func advertisedShortcutsRunTheirActionAndCloseThePanel() throws {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        Self.launchApplication
         let host = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 260, height: 80),
                             styleMask: .titled, backing: .buffered, defer: false)
         host.isReleasedWhenClosed = false

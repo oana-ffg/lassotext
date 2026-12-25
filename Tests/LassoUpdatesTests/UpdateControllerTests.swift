@@ -23,7 +23,7 @@ struct UpdateControllerTests {
         }
     }
 
-    @Test func installsADownloadedUpdateOnlyAfterSparkleGetsItsAnswer() async {
+    @Test(.timeLimit(.minutes(1))) func installsADownloadedUpdateOnlyAfterSparkleGetsItsAnswer() async {
         let updates = UpdateController { true }
         await confirmation { installed in
             await withCheckedContinuation { continuation in

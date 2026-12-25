@@ -96,6 +96,7 @@ struct SelectionViewTests {
 
         var shades: Set<Int> = []
         for origin in [NSPoint(x: 20, y: 10), NSPoint(x: 180, y: 10), NSPoint(x: 20, y: 130), NSPoint(x: 180, y: 130)] {
+            result = nil
             view.mouseDown(with: try mouse(.leftMouseDown, at: origin))
             let end = NSPoint(x: origin.x + 100, y: origin.y + 20)
             view.mouseDragged(with: try mouse(.leftMouseDragged, at: end))
