@@ -93,6 +93,35 @@ struct MenuBarInteractionTests {
         #expect(menu.panelWindow?.isVisible != true)
     }
 
+    @Test func advertisedShortcutsRunTheirActionAndCloseThePanel() throws {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let host = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 260, height: 80),
+                            styleMask: .titled, backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.makeKeyAndOrderFront(nil)
+        defer { host.close() }
+        var actions: [String] = []
+        let menu = MenuBarController(shortcut: "⌘ ⇧ 2", capture: { _ in actions.append("capture") },
+                                     settings: { actions.append("settings") },
+                                     reportIssue: { actions.append("report") }, quit: { actions.append("quit") },
+                                     reportError: { Issue.record($0) })
+        defer { menu.stop() }
+
+        for (key, keyCode, action) in [(",", 43, "settings"), ("q", 12, "quit")] as [(String, UInt16, String)] {
+            actions = []
+            menu.togglePanel(host.contentView)
+            try waitForWindow(menu)
+            let panel = try #require(menu.panelWindow)
+            let press = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil,
+                characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode))
+            #expect(panel.performKeyEquivalent(with: press))
+            #expect(actions == [action])
+            #expect(!menu.isShown)
+        }
+    }
+
     private func waitForWindow(_ menu: MenuBarController) throws {
         let deadline = Date().addingTimeInterval(2)
         while menu.panelWindow?.isVisible != true, Date() < deadline {
