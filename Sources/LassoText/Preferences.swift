@@ -63,16 +63,7 @@ struct SettingsView: View {
                 }
                 Toggle("Keep line breaks", isOn: $preferences.keepLineBreaks)
                 Toggle("Play a sound after copying", isOn: $preferences.playSound)
-                Toggle("Start at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, enabled in
-                        do {
-                            if enabled { try SMAppService.mainApp.register() }
-                            else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            loginError = error.localizedDescription
-                            launchAtLogin = SMAppService.mainApp.status == .enabled
-                        }
-                    }
+                Toggle("Start at login", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
                 Toggle("Update automatically", isOn: Binding(
                     get: { updates.updatesAutomatically }, set: { updates.setUpdatesAutomatically($0) }
                 ))
@@ -97,6 +88,19 @@ struct SettingsView: View {
         .alert("Could not change login setting", isPresented: Binding(
             get: { loginError != nil }, set: { if !$0 { loginError = nil } }
         )) { Button("OK") { loginError = nil } } message: { Text(loginError ?? "") }
+    }
+
+    /// Runs only when the user flips the switch. Reverting it after a failure must not
+    /// request the opposite change, which would fail too and hide the original reason.
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+            launchAtLogin = enabled
+        } catch {
+            loginError = error.localizedDescription
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
     }
 }
 
