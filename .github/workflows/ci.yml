@@ -1,5 +1,9 @@
 name: Build and test
-on: [push, pull_request]
+# One run per change. Release tags point at commits already checked on main.
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
