@@ -421,6 +421,72 @@ struct IssueReportSubmissionTests {
         #expect(try requestJSON(requests[1])["reportId"] as? String == requestJSON(requests[3])["reportId"] as? String)
         #expect(form.submitted)
     }
+
+    @Test func attachesOwnerBearerTokenOnlyToReportPostAndSurfacesUnauthorized() async throws {
+        let server = IntakeScript([.challenge("tok"), .receipt(201)])
+        let authed = server.client(ownerToken: { .present("lasso_owner_token\n") })
+        let details = IssueReportDetails(appVersion: "1.0", os: "macOS 15", message: "Details")
+        try await authed.submit(details, reportID: UUID(), retryDeadline: .now.addingTimeInterval(3600))
+        let requests = await server.requests
+        #expect(requests.count == 2)
+        #expect(requests[0].value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer lasso_owner_token")
+
+        let rejected = IntakeScript([.challenge("tok2"), .failure(401, "unauthorized")])
+        let rejecting = rejected.client(ownerToken: { .present("revoked_token") })
+        await #expect(throws: IssueReportError(.unauthorized)) {
+            try await rejecting.submit(details, reportID: UUID(), retryDeadline: .now.addingTimeInterval(3600))
+        }
+
+        let credFailServer = IntakeScript([.challenge("tok3")])
+        let credFailClient = credFailServer.client(ownerToken: { .failed })
+        await #expect(throws: IssueReportError(.credentialError)) {
+            try await credFailClient.submit(details, reportID: UUID(), retryDeadline: .now.addingTimeInterval(3600))
+        }
+        #expect(await credFailServer.requests.map(\.httpMethod) == ["GET"])
+        #expect(IssueIntakeClient.validatedToken("invalid token") == nil)
+    }
+
+    @MainActor
+    @Test func credentialErrorPreservesPreviousAttemptReportIDAfterUncertainFailure() async throws {
+        let lookup = LockedState<OwnerTokenLookup>(.present("lasso_owner_token"))
+        let server = IntakeScript([
+            .challenge("c1"),
+            .network(.timedOut),
+            .challenge("c2"),
+            .challenge("c3"),
+            .receipt(201, duplicate: true),
+        ])
+        let form = IssueReportForm(
+            appVersion: "1.0",
+            os: "macOS 15",
+            client: server.client(ownerToken: { lookup.value })
+        )
+        form.draft.message = "Keep same ID across credential error"
+        await form.submit()
+        #expect(!form.submitted)
+
+        lookup.value = .failed
+        await form.submit()
+        #expect(!form.submitted)
+
+        lookup.value = .present("lasso_owner_token")
+        await form.submit()
+        #expect(form.submitted)
+        let posts = (await server.requests).filter { $0.httpMethod == "POST" }
+        try #require(posts.count == 2)
+        #expect(try requestJSON(posts[0])["reportId"] as? String == requestJSON(posts[1])["reportId"] as? String)
+    }
+}
+
+private final class LockedState<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: Value
+    init(_ value: Value) { storage = value }
+    var value: Value {
+        get { lock.withLock { storage } }
+        set { lock.withLock { storage = newValue } }
+    }
 }
 
 private func requestJSON(_ request: URLRequest) throws -> [String: Any] {
@@ -443,12 +509,18 @@ private actor IntakeScript {
 
     init(_ steps: [Step]) { self.steps = steps[...] }
 
-    nonisolated func client(now: Date = .now) -> IssueIntakeClient {
-        client(now: { now })
+    nonisolated func client(
+        now: Date = .now,
+        ownerToken: @escaping @Sendable () async -> OwnerTokenLookup = { .absent }
+    ) -> IssueIntakeClient {
+        client(now: { now }, ownerToken: ownerToken)
     }
 
-    nonisolated func client(now: @escaping @Sendable () -> Date) -> IssueIntakeClient {
-        IssueIntakeClient(transport: { try await self.respond($0) }, now: now)
+    nonisolated func client(
+        now: @escaping @Sendable () -> Date,
+        ownerToken: @escaping @Sendable () async -> OwnerTokenLookup = { .absent }
+    ) -> IssueIntakeClient {
+        IssueIntakeClient(transport: { try await self.respond($0) }, now: now, ownerToken: ownerToken)
     }
 
     private func respond(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

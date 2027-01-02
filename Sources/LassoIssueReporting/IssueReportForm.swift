@@ -135,10 +135,10 @@ package final class IssueReportForm: ObservableObject {
             failure = error
             retryAt = error.retryAt
             switch error.reason {
-            case .invalidForm, .rejectedReport, .bodyTooLarge, .rateLimited, .duplicateReport:
+            case .invalidForm, .rejectedReport, .unauthorized, .bodyTooLarge, .rateLimited, .duplicateReport:
                 attempt = nil
-            case .invalidChallenge:
-                // A failed challenge leaves the outcome of an earlier POST unresolved.
+            case .invalidChallenge, .credentialError:
+                // A failed challenge or credential lookup leaves the outcome of an earlier POST unresolved.
                 attempt = previousAttempt
             case .pending, .conflict, .deliveryFailed, .unavailable, .unexpectedResponse,
                  .offline, .network, .cancelled, .retryExpired:
